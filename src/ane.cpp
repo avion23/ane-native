@@ -449,6 +449,40 @@ void bind_procedures(ane_session &s) {
               [](const auto &a, const auto &b) { return a->info.id < b->info.id; });
     require(s.current().info.id == 0, ANE_LAYOUT, "no default procedure zero");
 }
+template <class T, bool Reading>
+void transfer_span(unsigned char *surf_ptr, std::conditional_t<Reading, T, const T> *buf, size_t n,
+                   ane_dtype dtype) {
+    if (std::is_same_v<T, uint16_t> || dtype == ANE_FP32) {
+        if constexpr (Reading)
+            memcpy(buf, surf_ptr, n * sizeof(T));
+        else
+            memcpy(surf_ptr, buf, n * sizeof(T));
+    } else {
+        auto *h = reinterpret_cast<_Float16 *>(surf_ptr);
+        if constexpr (Reading) {
+            for (size_t x = 0; x < n; ++x)
+                buf[x] = h[x];
+        } else {
+            for (size_t x = 0; x < n; ++x)
+                h[x] = static_cast<_Float16>(buf[x]);
+        }
+    }
+}
+template <class T, bool Reading>
+void transfer_body(unsigned char *base, const ane_tensor &t,
+                   std::conditional_t<Reading, T, const T> *buf) {
+    if (t.height == 1 && t.width == 1) {
+        for (size_t c = 0; c < t.channels; ++c)
+            transfer_span<T, Reading>(base + c * t.plane_bytes, buf + c, 1, t.dtype);
+    } else {
+        for (size_t c = 0; c < t.channels; ++c) {
+            auto *plane = base + c * t.plane_bytes;
+            for (size_t y = 0; y < t.height; ++y)
+                transfer_span<T, Reading>(plane + y * t.row_bytes,
+                                          buf + (c * t.height + y) * t.width, t.width, t.dtype);
+        }
+    }
+}
 template <class T> void transfer(slot &s, const T *src, T *dst) {
     bool reading = dst != nullptr;
     auto flags = reading ? kIOSurfaceLockReadOnly : 0u;
@@ -456,30 +490,10 @@ template <class T> void transfer(slot &s, const T *src, T *dst) {
     require(!IOSurfaceLock(s.s, flags, nullptr), ANE_IO, "IOSurfaceLock failed");
     auto *base = static_cast<unsigned char *>(IOSurfaceGetBaseAddress(s.s));
     if (base) {
-        for (size_t c = 0; c < t.channels; c++)
-            for (size_t y = 0; y < t.height; y++) {
-                auto *row = base + c * t.plane_bytes + y * t.row_bytes;
-                size_t i = (c * t.height + y) * t.width;
-                if constexpr (std::is_same_v<T, uint16_t>) {
-                    if (reading)
-                        memcpy(dst + i, row, t.width * 2);
-                    else
-                        memcpy(row, src + i, t.width * 2);
-                } else if (t.dtype == ANE_FP32) {
-                    if (reading)
-                        memcpy(dst + i, row, t.width * 4);
-                    else
-                        memcpy(row, src + i, t.width * 4);
-                } else {
-                    auto *h = reinterpret_cast<_Float16 *>(row);
-                    if (reading)
-                        for (size_t x = 0; x < t.width; x++)
-                            dst[i + x] = h[x];
-                    else
-                        for (size_t x = 0; x < t.width; x++)
-                            h[x] = static_cast<_Float16>(src[i + x]);
-                }
-            }
+        if (reading)
+            transfer_body<T, true>(base, t, dst);
+        else
+            transfer_body<T, false>(base, t, src);
     }
     require(!IOSurfaceUnlock(s.s, flags, nullptr) && base, ANE_IO,
             "IOSurface mapping or unlock failed");
