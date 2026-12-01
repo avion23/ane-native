@@ -40,7 +40,10 @@ class session {
     session &operator=(const session &) = delete;
     session(session &&o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
     session &operator=(session &&o) noexcept {
-        std::swap(p_, o.p_);
+        if (this != &o) {
+            ane_close(p_, nullptr);
+            p_ = std::exchange(o.p_, nullptr);
+        }
         return *this;
     }
     ~session() { ane_close(p_, nullptr); }
