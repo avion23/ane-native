@@ -57,3 +57,7 @@ target_link_libraries(my_app PRIVATE ane::ane_native)
 [Getting started](docs/getting-started.md) walks through a complete consumer project. The [API guide](docs/api-guide.md) covers custom models, tensor layout, linked procedures, and error handling. See the [documentation index](docs/README.md) for headers and build options.
 
 The runtime uses macOS’s private `AppleNeuralEngine.framework`. The verified configuration is M4, macOS 26.7.1 (25G241), and Apple clang 21.0.0.
+
+## License and contributing
+
+ane-native is released under the [BSD 3-Clause License](LICENSE). Contributions are welcome; please open an issue to discuss a change before sending a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
