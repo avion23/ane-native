@@ -86,3 +86,4 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ane-native-config-version.cmake" DEST
 install(TARGETS ane_native EXPORT aneTargets)
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
 install(EXPORT aneTargets NAMESPACE ane:: DESTINATION ${ane_package_dir} FILE ane-native-config.cmake)
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
