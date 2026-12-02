@@ -134,6 +134,16 @@ class graph {
     ane_value add(ane_value lhs, ane_value rhs) { return value(ane_graph_add, lhs, rhs); }
     ane_value mul(ane_value lhs, ane_value rhs) { return value(ane_graph_mul, lhs, rhs); }
     ane_value relu(ane_value x) { return value(ane_graph_relu, x); }
+    ane_value tanh(ane_value x) { return value(ane_graph_tanh, x); }
+    ane_value gelu(ane_value x) { return value(ane_graph_gelu, x); }
+    ane_value sigmoid(ane_value x) { return value(ane_graph_sigmoid, x); }
+    ane_value softmax(ane_value x, int axis) { return value(ane_graph_softmax, x, axis); }
+    ane_value transpose(ane_value x, int channel_axis, int height_axis, int width_axis) {
+        return value(ane_graph_transpose, x, channel_axis, height_axis, width_axis);
+    }
+    ane_value reduce_mean(ane_value x, bool channels, bool height, bool width) {
+        return value(ane_graph_reduce_mean, x, channels, height, width);
+    }
     ane_shape shape(ane_value x) const {
         ane_shape s{};
         detail::call(ane_graph_shape, p_, x, &s);

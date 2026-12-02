@@ -113,6 +113,20 @@ ane_status ane_graph_matmul_by_rows(ane_graph *, ane_value lhs, ane_value rhs,
 ane_status ane_graph_add(ane_graph *, ane_value, ane_value, ane_value *out, ane_error *);
 ane_status ane_graph_mul(ane_graph *, ane_value, ane_value, ane_value *out, ane_error *);
 ane_status ane_graph_relu(ane_graph *, ane_value, ane_value *out, ane_error *);
+/* Unary activations preserve the input shape. GELU uses the exact erf definition. */
+ane_status ane_graph_tanh(ane_graph *, ane_value, ane_value *out, ane_error *);
+ane_status ane_graph_gelu(ane_graph *, ane_value, ane_value *out, ane_error *);
+ane_status ane_graph_sigmoid(ane_graph *, ane_value, ane_value *out, ane_error *);
+/* Axes are 0 for channels, 1 for height and 2 for width. Softmax preserves the shape. */
+ane_status ane_graph_softmax(ane_graph *, ane_value, int axis, ane_value *out, ane_error *);
+/* Each output axis names the input axis it reads; the three values must be a permutation
+   of 0, 1 and 2. The unit batch axis is not exposed or reordered. */
+ane_status ane_graph_transpose(ane_graph *, ane_value, int channel_axis, int height_axis,
+                               int width_axis, ane_value *out, ane_error *);
+/* Reduction flags are 0 or 1, with at least one set. Reduced axes keep extent 1 because
+   graph tensors always have channel, height and width axes. */
+ane_status ane_graph_reduce_mean(ane_graph *, ane_value, int reduce_channels, int reduce_height,
+                                 int reduce_width, ane_value *out, ane_error *);
 ane_status ane_graph_shape(const ane_graph *, ane_value, ane_shape *out, ane_error *);
 /* Export a computed value by name. I/O names are unique ASCII identifiers starting with a
    letter, up to 63 characters; the ane_ prefix is reserved. Look up compiled slots by name. */

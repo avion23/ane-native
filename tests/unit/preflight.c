@@ -145,9 +145,60 @@ done:
 #undef CHECK
 }
 
+/* Offline construction of the additional operators. Compilation support is checked by
+   tests/integration/operators.cpp on the device. */
+static int check_operator_graph(void) {
+    ane_graph *g = NULL;
+    ane_error err = {0};
+    ane_value x, activated, exact, logistic, normalized, reordered, reduced, tmp;
+    ane_shape inferred;
+    ane_program p = {0};
+    int failed = 0;
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        if (!(x)) {                                                                                \
+            fprintf(stderr, "%d: %s (%s)\n", __LINE__, #x, err.message);                           \
+            failed = 1;                                                                            \
+            goto done;                                                                             \
+        }                                                                                          \
+    } while (0)
+    CHECK(ane_graph_create(&g, &err) == ANE_OK);
+    CHECK(ane_graph_input(g, "x", (ane_shape){2, 3, 4}, &x, &err) == ANE_OK);
+    CHECK(ane_graph_softmax(g, x, -1, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
+    CHECK(ane_graph_softmax(g, x, 3, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
+    CHECK(ane_graph_transpose(g, x, 0, 0, 2, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
+    CHECK(ane_graph_transpose(g, x, 0, 1, 3, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
+    CHECK(ane_graph_reduce_mean(g, x, 0, 0, 0, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
+    CHECK(ane_graph_reduce_mean(g, x, 2, 0, 0, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
+    CHECK(ane_graph_tanh(g, x, &activated, &err) == ANE_OK);
+    CHECK(ane_graph_gelu(g, activated, &exact, &err) == ANE_OK);
+    CHECK(ane_graph_sigmoid(g, exact, &logistic, &err) == ANE_OK);
+    CHECK(ane_graph_softmax(g, logistic, 2, &normalized, &err) == ANE_OK);
+    CHECK(ane_graph_transpose(g, normalized, 0, 2, 1, &reordered, &err) == ANE_OK);
+    CHECK(ane_graph_shape(g, reordered, &inferred, &err) == ANE_OK && inferred.channels == 2 &&
+          inferred.height == 4 && inferred.width == 3);
+    CHECK(ane_graph_reduce_mean(g, reordered, 0, 1, 1, &reduced, &err) == ANE_OK);
+    CHECK(ane_graph_shape(g, reduced, &inferred, &err) == ANE_OK && inferred.channels == 2 &&
+          inferred.height == 1 && inferred.width == 1);
+    CHECK(ane_graph_output(g, "reduced", reduced, &err) == ANE_OK);
+    CHECK(ane_graph_build(g, &p, &err) == ANE_OK && ane_preflight(&p, &err) == ANE_OK);
+    CHECK(p.weight_count == 0 && strstr(p.mil, "tanh(x=x)") && strstr(p.mil, "gelu(x=") &&
+          strstr(p.mil, "val=string(\"EXACT\")") && strstr(p.mil, "sigmoid(x=") &&
+          strstr(p.mil, "softmax(x=") && strstr(p.mil, "val=int32(3)") &&
+          strstr(p.mil, "transpose(x=") && strstr(p.mil, "tensor<int32,[4]>([0,1,3,2])") &&
+          strstr(p.mil, "reduce_mean(x=") && strstr(p.mil, "tensor<int32,[2]>([2,3])"));
+    CHECK(ane_graph_sigmoid(g, reduced, &tmp, &err) == ANE_STATE && !tmp.owner);
+done:
+    ane_graph_destroy(g);
+    return failed;
+#undef CHECK
+}
+
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "graph"))
-        return check_graph();
+    if (argc == 2 && !strcmp(argv[1], "graph")) {
+        const int graph_failures = check_graph() + check_operator_graph();
+        return graph_failures != 0;
+    }
     const int text_failures = check_text();
     return (text_failures + check_weights()) != 0;
 }
