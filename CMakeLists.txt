@@ -8,6 +8,7 @@ include(CMakePackageConfigHelpers)
 option(ANE_BUILD_EXAMPLES "Build the C and C++ operator examples" ${PROJECT_IS_TOP_LEVEL})
 option(ANE_BUILD_DIAGNOSTICS "Build opt-in compiler and runtime diagnostics" OFF)
 option(ANE_BUILD_BENCHMARKS "Build the standalone inference benchmark" OFF)
+option(ANE_BUILD_WHISTLE "Build the Whistle speech encoder runner and its tests" OFF)
 
 add_library(ane_native src/ane.cpp)
 add_library(ane::ane_native ALIAS ane_native)
@@ -47,6 +48,10 @@ if(ANE_BUILD_BENCHMARKS)
                         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_BINARY_DIR}")
   target_compile_options(ane_benchmark PRIVATE -fobjc-arc -Wall -Wextra -Wpedantic)
   target_link_libraries(ane_benchmark PRIVATE ane_native "-framework Foundation" "-framework CoreML")
+endif()
+
+if(ANE_BUILD_WHISTLE)
+  add_subdirectory(samples/whistle)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND ANE_BUILD_DIAGNOSTICS)
