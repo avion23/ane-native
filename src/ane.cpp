@@ -349,8 +349,7 @@ void create_model(ane_session &s, const ane_program &p) {
         auto key = str((std::string("@model_path/weights/") + w.name).c_str());
         require(!send(weights, "objectForKey:", key), ANE_ARGUMENT, "duplicate weight name");
         auto entry = dict();
-        put(entry, str("offset"), num(0));
-        put(entry, str("data"), data(w.data, w.bytes));
+        put(entry, str((std::string("weights/") + w.name).c_str()), data(w.data, w.bytes));
         put(weights, key, entry);
     }
     id options_plist = nullptr;
@@ -378,12 +377,9 @@ void stage_program(staged &stage, const ane_program &p, const std::string &key) 
     stage.owned = true;
     file(stage.dir / "model.mil", p.mil, p.bytes);
     if (p.weight_count) {
+        // saveModelFiles writes each weights/<name> from the descriptor but does not mkdir weights/.
         require(mkdir((stage.dir / "weights").c_str(), 0700) == 0, ANE_STAGE,
                 "cannot stage weights");
-        for (size_t i = 0; i < p.weight_count; i++) {
-            auto &w = p.weights[i];
-            file(stage.dir / "weights" / w.name, w.data, w.bytes);
-        }
     }
 }
 void compile_and_load(ane_session &s, ane_setup_times *times) {
