@@ -156,9 +156,14 @@ void check_call(bool ok, id e, ane_status code, const char *stage) {
     }
     throw failure(code, msg);
 }
-constexpr size_t max_bytes = 256u << 20;
+constexpr size_t max_surface_bytes = 256u << 20;
+// Apple's verifyBundleAtPath bundle hash check in aned uses a 32-bit length and rejects weight
+// files >= 4 GiB with "hash mismatch" (com.apple.appleneuralengine Code=10); this limit reflects
+// that macOS 32-bit length bug rather than an ane-native or ANE hardware limit.
+constexpr size_t max_weight_bytes = std::numeric_limits<uint32_t>::max();
+constexpr size_t max_write_chunk = size_t(1u << 30);
 size_t mul(size_t a, size_t b) {
-    require(a && b && a <= max_bytes / b, ANE_LAYOUT, "zero or oversized tensor");
+    require(a && b && a <= max_surface_bytes / b, ANE_LAYOUT, "zero or oversized tensor");
     return a * b;
 }
 // Canonical little-endian MILBlob v2 subset. Read fields individually: caller buffers
@@ -179,7 +184,7 @@ void validate_weight(const ane_weight &w) {
     size_t count = u32(0), end = 64;
     require(count && count <= (w.bytes - 64) / 65, ANE_ARGUMENT, "invalid MILBlob record count");
     for (size_t i = 0; i < count; ++i) {
-        size_t m = (end + 63) & ~size_t(63); // w.bytes bounded by max_bytes at entry
+        size_t m = (end + 63) & ~size_t(63); // w.bytes bounded by max_weight_bytes at entry
         require(m <= w.bytes && w.bytes - m >= 64 && u32(m) == 0xdeadbeef, ANE_ARGUMENT,
                 "invalid MILBlob metadata");
         auto type = u32(m + 4);
@@ -216,7 +221,8 @@ void file(const std::filesystem::path &p, const void *bytes, size_t n) {
     require(fd >= 0, ANE_STAGE, "cannot create staging file");
     auto b = static_cast<const char *>(bytes);
     while (n) {
-        ssize_t k = write(fd, b, n);
+        // macOS write(2) rejects single transfers > INT_MAX (2 GiB) with EINVAL.
+        ssize_t k = write(fd, b, std::min(n, max_write_chunk));
         if (k < 0 && errno == EINTR)
             continue;
         if (k <= 0) {
@@ -320,8 +326,9 @@ void make_slots(slots &dest, id live, id symbols, id indices, id objects, id num
                 ANE_LAYOUT, "non-planar or non-unit batch/depth");
         t.elements = mul(mul(t.channels, t.height), t.width);
         require(t.row_bytes >= mul(t.width, elt) && t.plane_bytes >= mul(t.row_bytes, t.height) &&
-                    t.batch_bytes >= mul(t.plane_bytes, t.channels) && t.batch_bytes <= max_bytes &&
-                    t.row_bytes % elt == 0 && t.plane_bytes % elt == 0,
+                    t.batch_bytes >= mul(t.plane_bytes, t.channels) &&
+                    t.batch_bytes <= max_surface_bytes && t.row_bytes % elt == 0 &&
+                    t.plane_bytes % elt == 0,
                 ANE_LAYOUT, "inconsistent tensor strides");
         require(t.batch_bytes <= bytes_left, ANE_LAYOUT,
                 "total surface size exceeds library limit");
@@ -407,7 +414,7 @@ void bind_procedures(ane_session &s) {
     auto networks = get(attrs, "NetworkStatusList"), anef = get(attrs, "ANEFModelDescription"),
          procs = get(anef, "ANEFModelProcedures");
     id names = get(anef, "kANEFModelProcedureNameToIDMapKey");
-    size_t n = count(procs), bytes_left = max_bytes;
+    size_t n = count(procs), bytes_left = max_surface_bytes;
     require(n && n <= 32 && count(networks) == n && kind(names, "NSDictionary") &&
                 send<size_t>(names, "count") == n,
             ANE_LAYOUT, "incomplete procedure map");
@@ -544,7 +551,7 @@ ane_status ane_preflight(const ane_program *p, ane_error *e) {
         size_t total = 0;
         for (size_t i = 0; i < p->weight_count; i++) {
             auto &w = p->weights[i];
-            require(allowed_name(w.name) && w.data && w.bytes && w.bytes <= max_bytes - total,
+            require(allowed_name(w.name) && w.data && w.bytes && w.bytes <= max_weight_bytes - total,
                     ANE_ARGUMENT, "invalid weight name, size or buffer");
             for (size_t j = 0; j < i; ++j)
                 require(strcasecmp(w.name, p->weights[j].name) != 0, ANE_ARGUMENT,
@@ -589,7 +596,7 @@ struct graph_node {
 };
 size_t graph_elements(ane_shape s) {
     require(s.channels && s.height && s.width && s.channels <= 4096 && s.height <= 4096 &&
-                s.width <= 4096 && s.channels * s.height * s.width <= max_bytes / 2,
+                s.width <= 4096 && s.channels * s.height * s.width <= max_surface_bytes / 2,
             ANE_ARGUMENT, "graph extents must be in 1..4096 and fit in a 256 MiB FP16 tensor");
     return s.channels * s.height * s.width;
 }
@@ -657,7 +664,8 @@ ane_status graph_constant(ane_graph *g, ane_shape s, const T *v, size_t count, a
         auto &blob = g->blob;
         const size_t meta = blob.empty() ? 64 : (blob.size() + 63) & ~size_t(63);
         const size_t data_start = meta + 64, bytes = count * 2;
-        require(data_start <= max_bytes - bytes, ANE_ARGUMENT, "packed weights exceed 256 MiB");
+        require(data_start <= max_weight_bytes - bytes, ANE_ARGUMENT,
+                "packed weights exceed library limit");
         blob.resize(data_start + bytes, 0);
         auto field = [&](size_t offset, auto x) { memcpy(blob.data() + offset, &x, sizeof x); };
         field(0, ++g->records);
@@ -743,7 +751,8 @@ std::string graph_mil(const ane_graph &g) {
     for (const auto &n : g.nodes) {
         if (n.op == graph_op::input || n.output) {
             size_t bytes = graph_elements(n.shape) * 2;
-            require(bytes <= max_bytes - port_bytes, ANE_ARGUMENT, "graph I/O exceeds 256 MiB");
+            require(bytes <= max_surface_bytes - port_bytes, ANE_ARGUMENT,
+                    "graph I/O exceeds 256 MiB");
             port_bytes += bytes;
         }
         auto type = graph_type(n.shape), decl = type + " " + n.name;
