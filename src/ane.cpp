@@ -147,7 +147,7 @@ void check_call(bool ok, id e, ane_status code, const char *stage) {
     if (ok)
         return;
     std::string msg(stage);
-    for (int i = 0; e && i < 3; i++) {
+    for (int i = 0; kind(e, "NSError") && i < 3; i++) {
         id v = send(e, "localizedDescription");
         const char *p = utf(v);
         if (p)
@@ -570,7 +570,9 @@ ane_status ane_open(const ane_program *p, ane_session **out, ane_setup_times *t,
         auto s = std::make_unique<ane_session>();
         abi();
         create_model(*s, *p);
-        stage_program(s->stage, *p, text(send(s->mdl.v, "hexStringIdentifier")));
+        id hex = send(s->mdl.v, "hexStringIdentifier");
+        require(kind(hex, "NSString"), ANE_STAGE, "invalid model identifier");
+        stage_program(s->stage, *p, text(hex));
         compile_and_load(*s, t);
         bind_procedures(*s);
         *out = s.release();
