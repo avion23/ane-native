@@ -29,7 +29,10 @@ The `2×3` input times the `3×2` weight gives a `2×2` matrix. `add` broadcasts
 | `matmul(a, b, tx, ty)` | Single-channel matrices. After optional transposition, `M×K` times `K×N` gives `M×N`. Both flags default to `false` in C++. `M × N × K` must not exceed `2^28`. |
 | `matmul_by_rows(a, b, rows, tx, ty)` | Same result, but [partition the output rows](#partition-the-output-rows) before passing the result to the next operation. |
 | `add`, `mul` | Elementwise. On each of the three axes the extents must match, or one must be 1. The result takes the larger extent. |
-| `relu` | Preserves the input shape. |
+| `relu`, `tanh`, `gelu`, `sigmoid` | Elementwise activations that preserve the input shape. `gelu` requests MIL's exact erf mode. |
+| `softmax(x, axis)` | Normalize along axis 0 (channels), 1 (height), or 2 (width). Preserves the input shape. |
+| `transpose(x, channel_axis, height_axis, width_axis)` | Permute the three storage axes. Each output axis names the input axis it reads; the values must be a permutation of 0, 1, and 2. The implicit unit batch axis is not reordered. |
+| `reduce_mean(x, channels, height, width)` | Mean over each axis whose flag is true. At least one flag is required. Reduced axes keep extent 1 because graph tensors always have channel, height, and width axes. |
 
 Use `g.shape(value)` (`ane_graph_shape` in C) to inspect an inferred shape. An incompatible operand, foreign graph handle, or wrong constant length fails **at the call that introduces it**, before compilation. You can reuse a value in several operations and export a computed intermediate alongside the final output. Give each input and output a unique name: 1–63 ASCII letters, digits, or underscores, starting with a letter; `ane_` is reserved for generated symbols.
 
