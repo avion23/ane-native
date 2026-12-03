@@ -62,3 +62,19 @@ The runtime uses macOS’s private `AppleNeuralEngine.framework`. The verified c
 ## License and contributing
 
 ane-native is released under the [BSD 3-Clause License](LICENSE). Contributions are welcome; please open an issue to discuss a change before sending a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Contributors
+
+<a href="https://github.com/paoloanzn/ane-native/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=paoloanzn/ane-native" alt="Contributors" />
+</a>
+
+## Star history
+
+<a href="https://star-history.com/#paoloanzn/ane-native&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=paoloanzn/ane-native&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=paoloanzn/ane-native&type=Date" />
+    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=paoloanzn/ane-native&type=Date" />
+  </picture>
+</a>
