@@ -62,3 +62,19 @@ target_link_libraries(my_app PRIVATE ane::ane_native)
 ## ライセンスとコントリビューション
 
 ane-native は [BSD 3-Clause License](LICENSE) の下で公開されています。コントリビューションを歓迎します。プルリクエストを送る前に、変更内容について issue で相談してください。詳しくは [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md) を参照してください。
+
+## コントリビューター
+
+<a href="https://github.com/paoloanzn/ane-native/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=paoloanzn/ane-native" alt="コントリビューター" />
+</a>
+
+## スター履歴
+
+<a href="https://star-history.com/#paoloanzn/ane-native&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=paoloanzn/ane-native&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=paoloanzn/ane-native&type=Date" />
+    <img alt="スター履歴のグラフ" src="https://api.star-history.com/svg?repos=paoloanzn/ane-native&type=Date" />
+  </picture>
+</a>
