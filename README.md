@@ -1,4 +1,5 @@
 # ane-native
+[Japanese](README.ja.md)
 
 ane-native runs inference on the Apple Neural Engine from C or C++17. Choose how you describe the computation:
 
