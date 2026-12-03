@@ -83,6 +83,12 @@ ane_status ane_open_matmul(const ane_matmul *, ane_session **, ane_setup_times *
    One session and one evaluate call. Does not select physical ANE tile sizes. */
 ane_status ane_open_matmul_by_rows(const ane_matmul *, size_t rows_per_block, ane_session **,
                                    ane_setup_times *, ane_error *);
+/* Same operands and result as ane_open_matmul. Partition the N output columns in the submitted
+   graph into blocks of widths_per_block (1..N, at most 32 blocks); the last may be shorter.
+   Lets M*N*K exceed the single-op 2^28 multiply-accumulate ceiling as long as every emitted
+   sub-matmul stays under it. One session and one evaluate call. */
+ane_status ane_open_matmul_by_width(const ane_matmul *, size_t widths_per_block, ane_session **,
+                                    ane_setup_times *, ane_error *);
 /* Build one FP16 procedure without writing MIL. Shapes and buffers are in dense C,H,W
    order (unit batch). Values are borrowed handles: use only with their live graph.
    Serialize calls on each graph. Failed edits leave it usable and clear the value output. */
@@ -110,6 +116,11 @@ ane_status ane_graph_matmul(ane_graph *, ane_value lhs, ane_value rhs, int trans
 ane_status ane_graph_matmul_by_rows(ane_graph *, ane_value lhs, ane_value rhs,
                                     size_t rows_per_block, int transpose_lhs, int transpose_rhs,
                                     ane_value *out, ane_error *);
+/* Split the effective rhs columns in the submitted graph; limits mirror the row variant and
+   the submitted result may exceed the single-op 2^28 multiply-accumulate ceiling. */
+ane_status ane_graph_matmul_by_width(ane_graph *, ane_value lhs, ane_value rhs,
+                                     size_t widths_per_block, int transpose_lhs, int transpose_rhs,
+                                     ane_value *out, ane_error *);
 ane_status ane_graph_add(ane_graph *, ane_value, ane_value, ane_value *out, ane_error *);
 ane_status ane_graph_mul(ane_graph *, ane_value, ane_value, ane_value *out, ane_error *);
 ane_status ane_graph_relu(ane_graph *, ane_value, ane_value *out, ane_error *);

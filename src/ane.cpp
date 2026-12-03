@@ -586,6 +586,7 @@ struct graph_node {
     size_t lhs = SIZE_MAX, rhs = SIZE_MAX, metadata = 0;
     bool tx = false, ty = false, output = false;
     size_t block_rows = 0;
+    size_t block_width = 0;
 };
 size_t graph_elements(ane_shape s) {
     require(s.channels && s.height && s.width && s.channels <= 4096 && s.height <= 4096 &&
@@ -695,13 +696,41 @@ std::string matrix_mil(const graph_node &n, const graph_node &left, const std::s
                        const std::string &prefix) {
     const size_t m = n.shape.height, k = n.tx ? left.shape.height : left.shape.width;
     auto attr = [](const std::string &name) { return "[name=string(\"" + name + "\")];\n"; };
-    auto product = [&](const std::string &x, const std::string &y, size_t rows) {
-        return "    " + graph_type({1, rows, n.shape.width}) + " " + y + " = matmul(x=" + x +
-               ", y=" + right + ", transpose_x=ane_" + (n.tx ? "true" : "false") +
-               ", transpose_y=ane_" + (n.ty ? "true" : "false") + ")" + attr(y);
+    auto product = [&](const std::string &x, const std::string &operand, size_t rows, size_t cols,
+                       const std::string &out) {
+        return "    " + graph_type({1, rows, cols}) + " " + out + " = matmul(x=" + x + ", y=" +
+               operand + ", transpose_x=ane_" + (n.tx ? "true" : "false") + ", transpose_y=ane_" +
+               (n.ty ? "true" : "false") + ")" + attr(out);
     };
+    if (n.block_width && n.block_width != n.shape.width) {
+        // Split the right operand along its width axis and concatenate the partial
+        // products; the left operand is emitted once.
+        const size_t blocks = 1 + (n.shape.width - 1) / n.block_width;
+        std::string sizes, strips, values, products;
+        for (size_t i = 0; i < blocks; ++i) {
+            const size_t cols = std::min(n.block_width, n.shape.width - i * n.block_width);
+            auto c = prefix + "c" + std::to_string(i), y = prefix + "y" + std::to_string(i);
+            const char *sep = i ? ", " : "";
+            sizes += sep + std::to_string(cols);
+            strips += sep + graph_type({1, n.ty ? cols : k, n.ty ? k : cols}) + " " + c;
+            values += sep + y;
+            products += product(left.name, c, m, cols, y);
+        }
+        auto constant = [&](const std::string &type, const std::string &name, const std::string &val) {
+            return "    " + type + " " + name + " = const()[name=string(\"" + name +
+                   "\"), val=" + type + "(" + val + ")];\n";
+        };
+        auto axis = prefix + "axis", width_id = prefix + "width", sizes_id = prefix + "sizes";
+        return constant("int32", axis, n.ty ? "2" : "3") + constant("int32", width_id, "3") +
+               constant("tensor<int32,[" + std::to_string(blocks) + "]>", sizes_id,
+                        "[" + sizes + "]") +
+               "    " + strips + " = split(x=" + right + ", axis=" + axis +
+               ", split_sizes=" + sizes_id + ")" + attr(prefix + "split") + products + "    " +
+               graph_type(n.shape) + " " + n.name + " = concat(axis=" + width_id +
+               ", interleave=ane_false, values=(" + values + "))" + attr(n.name);
+    }
     if (n.block_rows == m)
-        return product(left.name, n.name, m);
+        return product(left.name, right, m, n.shape.width, n.name);
     std::string sizes, strips, values, products;
     const size_t blocks = 1 + (m - 1) / n.block_rows;
     for (size_t i = 0; i < blocks; ++i) {
@@ -711,7 +740,7 @@ std::string matrix_mil(const graph_node &n, const graph_node &left, const std::s
         sizes += sep + std::to_string(rows);
         strips += sep + graph_type({1, n.tx ? k : rows, n.tx ? rows : k}) + " " + x;
         values += sep + y;
-        products += product(x, y, rows);
+        products += product(x, right, rows, n.shape.width, y);
     }
     auto constant = [&](const std::string &type, const std::string &name, const std::string &val) {
         return "    " + type + " " + name + " = const()[name=string(\"" + name +
@@ -814,7 +843,7 @@ ane_status ane_graph_constant_f16(ane_graph *g, ane_shape s, const uint16_t *v, 
     return graph_constant(g, s, v, n, out, e);
 }
 static ane_status append_matmul(ane_graph *g, ane_value a, ane_value b, int tx, int ty,
-                                const size_t *partition, ane_value *out, ane_error *e) {
+                                const size_t *rows, const size_t *cols, ane_value *out, ane_error *e) {
     return append_value(g, out, e, [&](std::string name) {
         auto x = g->get(a).shape, y = g->get(b).shape;
         require((tx == 0 || tx == 1) && (ty == 0 || ty == 1), ANE_ARGUMENT,
@@ -823,21 +852,34 @@ static ane_status append_matmul(ane_graph *g, ane_value a, ane_value b, int tx, 
                 "matmul needs single-channel matrices");
         auto m = tx ? x.width : x.height, k = tx ? x.height : x.width, n = ty ? y.height : y.width;
         require(k == (ty ? y.width : y.height), ANE_ARGUMENT, "matmul inner dimensions differ");
-        require(m * n * k <= (1u << 28), ANE_ARGUMENT, "matmul exceeds 2^28 multiply-accumulates");
-        const size_t rows = partition ? *partition : m;
-        require(rows && rows <= m, ANE_ARGUMENT, "rows_per_block must be in 1..M");
-        require(1 + (m - 1) / rows <= 32, ANE_ARGUMENT, "matmul supports at most 32 row blocks");
+        require(!rows || !cols, ANE_ARGUMENT, "split either rows or widths, not both");
+        // A single matmul op accepts at most 2^28 multiply-accumulates; a partition
+        // splits the graph so each emitted sub-matmul stays under that ceiling while
+        // the submitted result may exceed it.
+        const size_t row_block = rows ? *rows : m, width_block = cols ? *cols : n;
+        require(row_block && row_block <= m, ANE_ARGUMENT, "rows_per_block must be in 1..M");
+        require(width_block && width_block <= n, ANE_ARGUMENT, "widths_per_block must be in 1..N");
+        require(1 + (m - 1) / row_block <= 32, ANE_ARGUMENT, "matmul supports at most 32 row blocks");
+        require(1 + (n - 1) / width_block <= 32, ANE_ARGUMENT,
+                "matmul supports at most 32 width blocks");
+        require((rows ? row_block : m) * (cols ? width_block : n) * k <= (1u << 28),
+                ANE_ARGUMENT, "matmul exceeds 2^28 multiply-accumulates");
         return graph_node{graph_op::matmul, {1, m, n}, std::move(name), a.index, b.index, 0,
-                          bool(tx),         bool(ty),  false,           rows};
+                          bool(tx),         bool(ty),  false,           row_block,
+                          cols ? *cols : 0};
     });
 }
 ane_status ane_graph_matmul(ane_graph *g, ane_value a, ane_value b, int tx, int ty, ane_value *out,
                             ane_error *e) {
-    return append_matmul(g, a, b, tx, ty, nullptr, out, e);
+    return append_matmul(g, a, b, tx, ty, nullptr, nullptr, out, e);
 }
 ane_status ane_graph_matmul_by_rows(ane_graph *g, ane_value a, ane_value b, size_t rows, int tx,
                                     int ty, ane_value *out, ane_error *e) {
-    return append_matmul(g, a, b, tx, ty, &rows, out, e);
+    return append_matmul(g, a, b, tx, ty, &rows, nullptr, out, e);
+}
+ane_status ane_graph_matmul_by_width(ane_graph *g, ane_value a, ane_value b, size_t widths, int tx,
+                                     int ty, ane_value *out, ane_error *e) {
+    return append_matmul(g, a, b, tx, ty, nullptr, &widths, out, e);
 }
 ane_status ane_graph_add(ane_graph *g, ane_value a, ane_value b, ane_value *out, ane_error *e) {
     return elementwise(g, graph_op::add, a, b, out, e);
@@ -955,6 +997,32 @@ ane_status ane_open_matmul_by_rows(const ane_matmul *d, size_t rows, ane_session
         check(ane_graph_input(&g, "rhs", rhs, &b, &detail));
         check(ane_graph_matmul_by_rows(&g, a, b, rows, d->transpose_lhs, d->transpose_rhs, &y,
                                        &detail));
+        check(ane_graph_output(&g, "product", y, &detail));
+        // Preserve the original convenience API's framework-reported port names.
+        check(open_graph(&g, out, t, &detail, false));
+    });
+}
+ane_status ane_open_matmul_by_width(const ane_matmul *d, size_t widths, ane_session **out,
+                                    ane_setup_times *t, ane_error *e) {
+    if (out)
+        *out = nullptr;
+    if (t)
+        *t = {};
+    return guard(e, [&] {
+        require(d && out, ANE_ARGUMENT, "missing matmul descriptor or session destination");
+        ane_graph g;
+        ane_value a, b, y;
+        ane_error detail{};
+        auto check = [&](ane_status status) {
+            if (status != ANE_OK)
+                throw failure(status, detail.message);
+        };
+        auto lhs = ane_shape{1, d->transpose_lhs ? d->k : d->m, d->transpose_lhs ? d->m : d->k};
+        auto rhs = ane_shape{1, d->transpose_rhs ? d->n : d->k, d->transpose_rhs ? d->k : d->n};
+        check(ane_graph_input(&g, "lhs", lhs, &a, &detail));
+        check(ane_graph_input(&g, "rhs", rhs, &b, &detail));
+        check(ane_graph_matmul_by_width(&g, a, b, widths, d->transpose_lhs, d->transpose_rhs, &y,
+                                        &detail));
         check(ane_graph_output(&g, "product", y, &detail));
         // Preserve the original convenience API's framework-reported port names.
         check(open_graph(&g, out, t, &detail, false));
