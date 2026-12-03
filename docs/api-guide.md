@@ -46,7 +46,7 @@ Use `g.shape(value)` (`ane_graph_shape` in C) to inspect an inferred shape. An i
 
 A successful build **seals** the graph. The returned program borrows immutable buffers until graph destruction; repeated builds do not invalidate them. A failed build leaves the graph editable. `open()` builds if necessary, then compiles, loads, and verifies the declared ports against the actual interface. A session is independent of the graph after open. Use the **declared** names to resolve slots on a graph-opened session, even when the framework decorates an output name. In C, destroy the builder with `ane_graph_destroy` and close the session separately with `ane_close`.
 
-A graph accepts up to 1,024 values, 32 inputs, and 32 outputs. Each axis is in `1..4096`. Each tensor, all packed weights together, and all input/output surfaces together are separately limited to 256 MiB; final surface pitches are only known at open. Build requires at least one input and one computed output, and every added value must contribute to an output. A successful build validates the graph, not device support: Apple’s compiler still selects the physical schedule, and may fuse, rewrite, or reject the submitted operations. For operators outside this set, supply MIL directly.
+A graph accepts up to 1,024 values, 32 inputs, and 32 outputs. Each axis is in `1..4096`. Each tensor and all input/output surfaces together are separately limited to 256 MiB; all packed weights together are limited to `2^32 - 1` bytes (4 GiB − 1 byte, a macOS `aned` 32-bit bundle hash length limit); final surface pitches are only known at open. Build requires at least one input and one computed output, and every added value must contribute to an output. A successful build validates the graph, not device support: Apple’s compiler still selects the physical schedule, and may fuse, rewrite, or reject the submitted operations. For operators outside this set, supply MIL directly.
 
 ## Open a MIL program
 
@@ -63,7 +63,7 @@ For a weighted program, pass an array of `ane_weight` entries and set `weight_co
 | Program input | Accepted form |
 |---|---|
 | `mil`, `bytes` | UTF-8 MIL text, up to 16 MiB; exclude the terminating NUL. |
-| `weights`, `weight_count` | Zero to 32 canonical MILBlob v2 files, up to 256 MiB total. FP16, FP32, and signed INT8 weight records are accepted. Use `NULL, 0` for no weights. |
+| `weights`, `weight_count` | Zero to 32 canonical MILBlob v2 files, up to `2^32 - 1` bytes (4 GiB − 1 byte) total. FP16, FP32, and signed INT8 weight records are accepted. Use `NULL, 0` for no weights. |
 | Weight basename | 1–100 ASCII letters, digits, `.`, `_`, or `-`; no leading dot. Names must be unique ignoring case. |
 
 `ane_preflight` checks this input format without opening the model. A successful preflight does not validate MIL semantics or resolve its weight references. Use trusted programs; the installed framework determines which operators compile. Pass an optional `ane_setup_times` to either open function to measure compile and load time separately, in nanoseconds.
