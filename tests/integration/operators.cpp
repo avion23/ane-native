@@ -14,6 +14,15 @@ void insist(bool ok, const char *message) {
         throw std::runtime_error(message);
 }
 
+// Accumulating with std::max would silently drop a NaN error (every
+// comparison with NaN is false), so an all-NaN output would pass the checks
+// below. Reject non-finite values before accumulating instead.
+double checked_error(double actual, double expected) {
+    insist(std::isfinite(actual) && std::isfinite(expected),
+           "operator produced a non-finite output");
+    return std::fabs(actual - expected);
+}
+
 std::vector<float> input_values() {
     std::vector<float> values(elements);
     for (size_t i = 0; i < elements; ++i)
@@ -47,7 +56,7 @@ void check_unary(const char *name, Op op, Reference reference, double tolerance)
     double max_error = 0;
     for (size_t i = 0; i < elements; ++i) {
         const double expected = reference(rounded[i]);
-        max_error = std::max(max_error, std::fabs(output[i] - expected));
+        max_error = std::max(max_error, checked_error(output[i], expected));
     }
     std::printf("%s: max_abs_err=%.6g tolerance=%.6g\n", name, max_error, tolerance);
     insist(max_error <= tolerance, "unary operator differs from CPU reference");
@@ -110,7 +119,7 @@ void check_softmax() {
                         const double expected = std::exp(rounded[offset(cc, hh, ww)] - largest) /
                                                 denominator;
                         max_error = std::max(max_error,
-                                             std::fabs(output[offset(cc, hh, ww)] - expected));
+                                             checked_error(output[offset(cc, hh, ww)], expected));
                     }
                 }
         std::printf("softmax axis %d: max_abs_err=%.6g tolerance=%.6g\n", axis, max_error,
@@ -160,7 +169,7 @@ void check_transpose() {
                     const double expected = rounded[offset(coordinate[0], coordinate[1],
                                                            coordinate[2])];
                     const size_t actual_index = (oc * output_extent[1] + oh) * output_extent[2] + ow;
-                    max_error = std::max(max_error, std::fabs(output[actual_index] - expected));
+                    max_error = std::max(max_error, checked_error(output[actual_index], expected));
                 }
         std::printf("%s: max_abs_err=%.6g tolerance=%.6g\n", test.name, max_error, tolerance);
         insist(max_error <= tolerance, "transpose differs from CPU reference");
@@ -213,7 +222,7 @@ void check_reduce_mean() {
                                 ++terms;
                             }
                     const size_t actual_index = (oc * output_extent[1] + oh) * output_extent[2] + ow;
-                    max_error = std::max(max_error, std::fabs(output[actual_index] - sum / terms));
+                    max_error = std::max(max_error, checked_error(output[actual_index], sum / terms));
                 }
         std::printf("%s: max_abs_err=%.6g tolerance=%.6g\n", test.name, max_error, tolerance);
         insist(max_error <= tolerance, "reduce_mean differs from CPU reference");
