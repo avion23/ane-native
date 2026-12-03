@@ -578,7 +578,9 @@ ane_status ane_open_matmul(const ane_matmul *d, ane_session **out, ane_setup_tim
     return ane_open_matmul_by_rows(d, d ? d->m : 0, out, t, e);
 }
 namespace {
-enum class graph_op { input, constant, matmul, add, mul, relu };
+enum class graph_op {
+    input, constant, matmul, add, mul, relu, tanh, gelu, sigmoid, softmax, transpose, reduce_mean
+};
 struct graph_node {
     graph_op op;
     ane_shape shape;
@@ -586,6 +588,7 @@ struct graph_node {
     size_t lhs = SIZE_MAX, rhs = SIZE_MAX, metadata = 0;
     bool tx = false, ty = false, output = false;
     size_t block_rows = 0;
+    size_t axes[3] = {};
 };
 size_t graph_elements(ane_shape s) {
     require(s.channels && s.height && s.width && s.channels <= 4096 && s.height <= 4096 &&
@@ -691,6 +694,11 @@ ane_status elementwise(ane_graph *g, graph_op op, ane_value a, ane_value b, ane_
         return graph_node{op, s, std::move(name), a.index, b.index};
     });
 }
+ane_status unary(ane_graph *g, graph_op op, ane_value x, ane_value *out, ane_error *e) {
+    return append_value(g, out, e, [&](std::string name) {
+        return graph_node{op, g->get(x).shape, std::move(name), x.index};
+    });
+}
 std::string matrix_mil(const graph_node &n, const graph_node &left, const std::string &right,
                        const std::string &prefix) {
     const size_t m = n.shape.height, k = n.tx ? left.shape.height : left.shape.width;
@@ -739,7 +747,7 @@ std::string graph_mil(const ane_graph &g) {
         if (n.rhs != SIZE_MAX)
             live[n.rhs] = true;
     }
-    size_t matrices = 0, port_bytes = 0;
+    size_t matrices = 0, parameterized = 0, port_bytes = 0;
     for (const auto &n : g.nodes) {
         if (n.op == graph_op::input || n.output) {
             size_t bytes = graph_elements(n.shape) * 2;
@@ -775,10 +783,62 @@ std::string graph_mil(const ane_graph &g) {
                                "ane_m" + std::to_string(matrices++) + "_");
             continue;
         }
-        auto args = "x=" + g.nodes[n.lhs].name;
+        auto input_name = g.nodes[n.lhs].name;
+        if (n.op == graph_op::gelu) {
+            auto id = "ane_g" + std::to_string(parameterized++);
+            body += "    string " + id + "_mode = const()[name=string(\"" + id +
+                    "_mode\"), val=string(\"EXACT\")];\n";
+            body += "    " + decl + " = gelu(x=" + input_name + ", mode=" + id + "_mode)[" +
+                    attr + "];\n";
+            continue;
+        }
+        if (n.op == graph_op::softmax) {
+            auto id = "ane_s" + std::to_string(parameterized++);
+            body += "    int32 " + id + "_axis = const()[name=string(\"" + id +
+                    "_axis\"), val=int32(" + std::to_string(n.axes[0] + 1) + ")];\n";
+            body += "    " + decl + " = softmax(x=" + input_name + ", axis=" + id + "_axis)[" +
+                    attr + "];\n";
+            continue;
+        }
+        if (n.op == graph_op::transpose) {
+            auto id = "ane_t" + std::to_string(parameterized++);
+            auto perm = std::to_string(n.axes[0] + 1) + "," + std::to_string(n.axes[1] + 1) + "," +
+                        std::to_string(n.axes[2] + 1);
+            body += "    tensor<int32,[4]> " + id + "_perm = const()[name=string(\"" + id +
+                    "_perm\"), val=tensor<int32,[4]>([0," + perm + "])];\n";
+            body += "    " + decl + " = transpose(x=" + input_name + ", perm=" + id + "_perm)[" +
+                    attr + "];\n";
+            continue;
+        }
+        if (n.op == graph_op::reduce_mean) {
+            auto id = "ane_r" + std::to_string(parameterized++);
+            std::string list;
+            size_t count = 0;
+            for (size_t axis = 0; axis < 3; ++axis) {
+                if (!n.axes[axis])
+                    continue;
+                if (!list.empty())
+                    list += ",";
+                list += std::to_string(axis + 1);
+                ++count;
+            }
+            auto axes_type = "tensor<int32,[" + std::to_string(count) + "]>";
+            body += "    " + axes_type + " " + id + "_axes = const()[name=string(\"" + id +
+                    "_axes\"), val=" + axes_type + "([" + list + "])];\n";
+            body += "    bool " + id + "_keep = const()[name=string(\"" + id +
+                    "_keep\"), val=bool(true)];\n";
+            body += "    " + decl + " = reduce_mean(x=" + input_name + ", axes=" + id +
+                    "_axes, keep_dims=" + id + "_keep)[" + attr + "];\n";
+            continue;
+        }
+        auto args = "x=" + input_name;
         if (n.rhs != SIZE_MAX)
             args += ", y=" + g.nodes[n.rhs].name;
-        const char *op = n.op == graph_op::add ? "add" : n.op == graph_op::mul ? "mul" : "relu";
+        const char *op = n.op == graph_op::add       ? "add"
+                         : n.op == graph_op::mul     ? "mul"
+                         : n.op == graph_op::tanh    ? "tanh"
+                         : n.op == graph_op::sigmoid ? "sigmoid"
+                                                     : "relu";
         body += "    " + decl + " = " + op + "(" + args + ")[" + attr + "];\n";
     }
     return "program(1.3) {\n  func main<ios18>(" + inputs + ") {\n" + body + "  } -> (" + outputs +
@@ -846,8 +906,60 @@ ane_status ane_graph_mul(ane_graph *g, ane_value a, ane_value b, ane_value *out,
     return elementwise(g, graph_op::mul, a, b, out, e);
 }
 ane_status ane_graph_relu(ane_graph *g, ane_value x, ane_value *out, ane_error *e) {
+    return unary(g, graph_op::relu, x, out, e);
+}
+ane_status ane_graph_tanh(ane_graph *g, ane_value x, ane_value *out, ane_error *e) {
+    return unary(g, graph_op::tanh, x, out, e);
+}
+ane_status ane_graph_gelu(ane_graph *g, ane_value x, ane_value *out, ane_error *e) {
+    return unary(g, graph_op::gelu, x, out, e);
+}
+ane_status ane_graph_sigmoid(ane_graph *g, ane_value x, ane_value *out, ane_error *e) {
+    return unary(g, graph_op::sigmoid, x, out, e);
+}
+ane_status ane_graph_softmax(ane_graph *g, ane_value x, int axis, ane_value *out, ane_error *e) {
     return append_value(g, out, e, [&](std::string name) {
-        return graph_node{graph_op::relu, g->get(x).shape, std::move(name), x.index};
+        require(axis >= 0 && axis <= 2, ANE_ARGUMENT, "softmax axis must be 0, 1 or 2");
+        graph_node node{graph_op::softmax, g->get(x).shape, std::move(name), x.index};
+        node.axes[0] = size_t(axis);
+        return node;
+    });
+}
+ane_status ane_graph_transpose(ane_graph *g, ane_value x, int channel_axis, int height_axis,
+                               int width_axis, ane_value *out, ane_error *e) {
+    return append_value(g, out, e, [&](std::string name) {
+        const int permutation[] = {channel_axis, height_axis, width_axis};
+        for (int axis : permutation)
+            require(axis >= 0 && axis <= 2, ANE_ARGUMENT, "transpose axes must be 0, 1 or 2");
+        require(channel_axis != height_axis && channel_axis != width_axis &&
+                    height_axis != width_axis,
+                ANE_ARGUMENT, "transpose axes must be a permutation");
+        auto input = g->get(x).shape;
+        const size_t extent[] = {input.channels, input.height, input.width};
+        ane_shape shape{extent[channel_axis], extent[height_axis], extent[width_axis]};
+        graph_elements(shape);
+        graph_node node{graph_op::transpose, shape, std::move(name), x.index};
+        for (size_t i = 0; i < 3; ++i)
+            node.axes[i] = size_t(permutation[i]);
+        return node;
+    });
+}
+ane_status ane_graph_reduce_mean(ane_graph *g, ane_value x, int reduce_channels,
+                                 int reduce_height, int reduce_width, ane_value *out,
+                                 ane_error *e) {
+    return append_value(g, out, e, [&](std::string name) {
+        const int reduce[] = {reduce_channels, reduce_height, reduce_width};
+        for (int flag : reduce)
+            require(flag == 0 || flag == 1, ANE_ARGUMENT, "reduction flags must be 0 or 1");
+        require(reduce_channels || reduce_height || reduce_width, ANE_ARGUMENT,
+                "reduce_mean needs at least one axis");
+        auto input = g->get(x).shape;
+        ane_shape shape{reduce_channels ? 1 : input.channels, reduce_height ? 1 : input.height,
+                        reduce_width ? 1 : input.width};
+        graph_node node{graph_op::reduce_mean, shape, std::move(name), x.index};
+        for (size_t i = 0; i < 3; ++i)
+            node.axes[i] = size_t(reduce[i]);
+        return node;
     });
 }
 ane_status ane_graph_shape(const ane_graph *g, ane_value v, ane_shape *out, ane_error *e) {
