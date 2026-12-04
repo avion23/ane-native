@@ -29,7 +29,7 @@ To run one group, add the corresponding `-L` filter:
 | Filter | What it checks |
 |---|---|
 | `-L unit` | [Preflight and graph construction](../tests/unit/preflight.c) check MIL text, weight records, shape errors, and builder lifetimes without accessing the ANE. |
-| `-L integration` | The [C session lifecycle](../tests/integration/session.c), [tensor layout and transfers](../tests/integration/tensors.cpp), [procedure links](../tests/integration/procedures.cpp), and [matmul and composed graphs](../tests/integration/matmul.cpp) on the device. `integration.graph` checks weighted and row-partitioned graphs, named intermediate outputs, transposes, and broadcasting against CPU results. |
+| `-L integration` | The [C session lifecycle](../tests/integration/session.c), [tensor layout and transfers](../tests/integration/tensors.cpp), [procedure links](../tests/integration/procedures.cpp), [matmul and composed graphs](../tests/integration/matmul.cpp), and [additional graph operators](../tests/integration/operators.cpp) on the device. `integration.graph` checks weighted and row-partitioned graphs, named intermediate outputs, transposes, and broadcasting against CPU results. `integration.operators` checks activations, softmax, transpose, and reduce_mean against CPU references with explicit tolerances. |
 | `-L smoke` | Each [operator example](README.md#run-individual-operators) runs as a standalone C or C++ application and checks its output. Requires `ANE_BUILD_EXAMPLES=ON`. |
 
 Each integration executable also runs directly, e.g. `./build/check/tests/ane_test_procedures`. CTest serializes on-device cases within a test run. Finish one build tree’s tests before starting another’s.

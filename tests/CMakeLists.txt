@@ -14,6 +14,7 @@ ane_contract_test(integration session integration/session.c)
 ane_contract_test(integration tensors integration/tensors.cpp)
 ane_contract_test(integration procedures integration/procedures.cpp)
 ane_contract_test(integration matmul integration/matmul.cpp)
+ane_contract_test(integration operators integration/operators.cpp)
 
 add_test(NAME unit.graph COMMAND ane_test_preflight graph)
 set_tests_properties(unit.graph PROPERTIES LABELS unit TIMEOUT 60)
