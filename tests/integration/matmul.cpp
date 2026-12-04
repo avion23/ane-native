@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -186,6 +188,14 @@ void check_graph() {
                 insist(combined[(c * 4 + r) * 3 + w] == values[c * 3 + w] + biases[r],
                        "CHW broadcast mismatch");
 }
+void check_move_assign_closes_immediately() {
+    ane::session a(ane_matmul{4, 4, 4, 0, 0});
+    ane::session b(ane_matmul{6, 6, 6, 0, 0});
+    a = std::move(b);
+    ane::session reopened(ane_matmul{4, 4, 4, 0, 0});
+    insist(reopened.count(ANE_INPUT) == 2 && a.count(ANE_INPUT) == 2,
+           "move-assigned and reopened sessions must be usable");
+}
 } // namespace
 
 int main(int argc, char **argv) try {
@@ -232,6 +242,7 @@ int main(int argc, char **argv) try {
                    !times.compile_ns && !times.load_ns && *error.message,
                "invalid width partition did not reset outputs and return ANE_ARGUMENT");
     }
+    check_move_assign_closes_immediately();
     return 0;
 } catch (const std::exception &error) {
     std::fprintf(stderr, "matmul: %s\n", error.what());

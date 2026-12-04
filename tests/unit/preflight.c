@@ -1,6 +1,8 @@
 #include <ane/ane.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 
 /* Exercise only the offline envelope parser, never the framework compiler. */
 static int expect(const char *scenario, const ane_program *program, ane_status expected) {
@@ -67,6 +69,60 @@ static int check_weights(void) {
     record[72] = 1;
     record[68] = 3;
     return failures + expect("unsupported unsigned byte", &program, ANE_ARGUMENT);
+}
+
+static void init_blob_v2(unsigned char *buf, uint32_t dtype, uint64_t payload_bytes) {
+    const uint32_t count = 1, version = 2, marker = 0xdeadbeef;
+    const uint64_t data_offset = 128;
+    memset(buf, 0, 128);
+    memcpy(buf + 0, &count, sizeof count);
+    memcpy(buf + 4, &version, sizeof version);
+    memcpy(buf + 64, &marker, sizeof marker);
+    memcpy(buf + 68, &dtype, sizeof dtype);
+    memcpy(buf + 72, &payload_bytes, sizeof payload_bytes);
+    memcpy(buf + 80, &data_offset, sizeof data_offset);
+}
+
+static int check_weight_limits(void) {
+    /* Anonymous virtual mapping faults only the first page; preflight inspects only the header. */
+    const size_t max_weight = UINT32_MAX;
+    const size_t over_weight = max_weight + 1;
+    const size_t over_256m = ((size_t)256 << 20) + 128;
+    unsigned char *big =
+        mmap(NULL, over_weight, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (big == MAP_FAILED) {
+        perror("mmap");
+        return 1;
+    }
+    unsigned char small_blob[132] = {0};
+    init_blob_v2(small_blob, 2, 4); /* FP32 */
+
+    ane_weight weights[] = {{"a.bin", big, over_256m}, {"b.bin", small_blob, sizeof small_blob}};
+    ane_program program = {"test", 4, weights, 1};
+    int failures = 0;
+
+    init_blob_v2(big, 1, over_256m - 128); /* FP16, > 256 MiB */
+    failures += expect("single weight above 256 MiB", &program, ANE_OK);
+
+    weights[0].bytes = max_weight;
+    init_blob_v2(big, 4, max_weight - 128); /* Int8, exact UINT32_MAX */
+    failures += expect("single weight at UINT32_MAX", &program, ANE_OK);
+
+    weights[0].bytes = over_weight;
+    init_blob_v2(big, 4, over_weight - 128);
+    failures += expect("single weight at UINT32_MAX + 1", &program, ANE_ARGUMENT);
+
+    program.weight_count = 2;
+    weights[0].bytes = max_weight - sizeof small_blob;
+    init_blob_v2(big, 4, weights[0].bytes - 128);
+    failures += expect("two weights totaling UINT32_MAX", &program, ANE_OK);
+
+    weights[0].bytes = max_weight - sizeof small_blob + 1;
+    init_blob_v2(big, 4, weights[0].bytes - 128);
+    failures += expect("two weights totaling UINT32_MAX + 1", &program, ANE_ARGUMENT);
+
+    munmap(big, over_weight);
+    return failures;
 }
 
 /* Offline graph contract. No call here can reach the framework compiler. */
@@ -200,5 +256,5 @@ int main(int argc, char **argv) {
         return graph_failures != 0;
     }
     const int text_failures = check_text();
-    return (text_failures + check_weights()) != 0;
+    return (text_failures + check_weights() + check_weight_limits()) != 0;
 }

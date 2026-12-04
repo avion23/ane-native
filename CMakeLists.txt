@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(ane_native VERSION 0.1.0 LANGUAGES C CXX)
+project(ane_native VERSION 0.2.0 LANGUAGES C CXX)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
   message(FATAL_ERROR "ane-native requires native Apple silicon macOS")
 endif()
