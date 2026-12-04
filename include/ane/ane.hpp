@@ -36,6 +36,12 @@ class session {
         detail::call(ane_open_matmul_by_rows, &op, rows_per_block, &s.p_, times);
         return s;
     }
+    static session matmul_by_width(const ane_matmul &op, size_t widths_per_block,
+                                   ane_setup_times *times = nullptr) {
+        session s;
+        detail::call(ane_open_matmul_by_width, &op, widths_per_block, &s.p_, times);
+        return s;
+    }
     session(const session &) = delete;
     session &operator=(const session &) = delete;
     session(session &&o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
@@ -132,6 +138,11 @@ class graph {
     ane_value matmul_by_rows(ane_value lhs, ane_value rhs, size_t rows_per_block,
                              bool transpose_lhs = false, bool transpose_rhs = false) {
         return value(ane_graph_matmul_by_rows, lhs, rhs, rows_per_block, transpose_lhs,
+                     transpose_rhs);
+    }
+    ane_value matmul_by_width(ane_value lhs, ane_value rhs, size_t widths_per_block,
+                              bool transpose_lhs = false, bool transpose_rhs = false) {
+        return value(ane_graph_matmul_by_width, lhs, rhs, widths_per_block, transpose_lhs,
                      transpose_rhs);
     }
     ane_value add(ane_value lhs, ane_value rhs) { return value(ane_graph_add, lhs, rhs); }

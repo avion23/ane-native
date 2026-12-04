@@ -46,6 +46,71 @@ void check_transpose_and_operand_reuse(size_t m, size_t rows) {
                    rows ? rows : m, tx, ty, 6 * m * n);
         }
 }
+// Issue: transparent in-graph chunking for matmuls exceeding the per-op 2^28 MAC
+// limit. Split the rhs along its width and concatenate the partial products.
+void check_transpose_and_width_reuse(size_t m, size_t widths) {
+    constexpr size_t k = 32, n = 48;
+    for (int tx : {0, 1})
+        for (int ty : {0, 1}) {
+            const ane_matmul op{m, n, k, tx, ty};
+            auto s = ane::session::matmul_by_width(op, widths);
+            auto a = s.tensor_index(ANE_INPUT, "lhs"), b = s.tensor_index(ANE_INPUT, "rhs");
+            std::vector<float> x(m * k), w(k * n), y(m * n);
+            for (size_t step = 0; step < 6; ++step) {
+                if (!step || step % 2 == 0) {
+                    for (size_t i = 0; i < x.size(); ++i)
+                        x[i] = float(int((i * 17 + i / 11 + step * 5) % 7) - 3);
+                    s.write(a, x.data(), x.size());
+                }
+                if (!step || step % 2 == 1) {
+                    for (size_t i = 0; i < w.size(); ++i)
+                        w[i] = float(int((i * 11 + i / 7 + step * 3) % 9) - 4);
+                    s.write(b, w.data(), w.size());
+                }
+                s.evaluate();
+                s.read(0, y.data(), y.size());
+                for (size_t r = 0; r < m; ++r)
+                    for (size_t c = 0; c < n; ++c) {
+                        int ref = 0;
+                        for (size_t p = 0; p < k; ++p)
+                            ref += int(tx ? x[p * m + r] : x[r * k + p]) *
+                                   int(ty ? w[c * k + p] : w[p * n + c]);
+                        insist(y[r * n + c] == ref, "width-split matmul numerical mismatch");
+                    }
+            }
+            printf("M/K/N %zu/%zu/%zu, widths/block %zu, transpose %d/%d: %zu exact\n", m, k, n,
+                   widths ? widths : n, tx, ty, 6 * m * n);
+        }
+}
+
+// FFN-like shape above the single-op ceiling: 2^29 MACs total, emitted chunks stay
+// below 2^28. Reference runs on the CPU in double precision with fp16 output.
+void check_wide_partition() {
+    constexpr size_t m = 128, k = 4096, n = 1024, widths = 128;
+    auto s = ane::session::matmul_by_width({m, n, k, 0, 0}, widths);
+    auto a = s.tensor_index(ANE_INPUT, "lhs"), b = s.tensor_index(ANE_INPUT, "rhs");
+    std::vector<float> x(m * k), w(k * n), y(m * n);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = float(int(i % 13) - 6) * 0.25f;
+    for (size_t i = 0; i < w.size(); ++i)
+        w[i] = float(int(i % 7) - 3) * 0.125f;
+    s.write(a, x.data(), x.size());
+    s.write(b, w.data(), w.size());
+    s.evaluate();
+    s.read(0, y.data(), y.size());
+    double worst = 0;
+    for (size_t r = 0; r < m; ++r)
+        for (size_t c = 0; c < n; ++c) {
+            double ref = 0;
+            for (size_t p = 0; p < k; ++p)
+                ref += double(x[r * k + p]) * double(w[p * n + c]);
+            worst = std::max(worst, std::abs(double(y[r * n + c]) - ref));
+        }
+    insist(worst < 0.05, "wide partition error beyond fp16 accumulation tolerance");
+    printf("wide partition M/K/N %zu/%zu/%zu, widths/block %zu: max error %.4f\n", m, k, n, widths,
+           worst);
+}
+
 void check_graph() {
     constexpr size_t m = 5, k = 7, n = 4;
     for (bool split : {false, true})
@@ -143,6 +208,9 @@ int main(int argc, char **argv) try {
     check_transpose_and_operand_reuse(17, 8);
     check_transpose_and_operand_reuse(17, 17); // Single block.
     check_transpose_and_operand_reuse(32, 1);  // Maximum number of blocks.
+    check_transpose_and_width_reuse(17, 13);   // Uneven tail on the width axis.
+    check_transpose_and_width_reuse(5, 48);    // Full width: ordinary graph.
+    check_wide_partition();
     // A row request must actually change the graph. The SDK rejects a second open of
     // an identical graph; distinct partitions of the same operator can coexist.
     const ane_matmul identity_check{17, 48, 32, 0, 0};
@@ -165,6 +233,14 @@ int main(int argc, char **argv) try {
         insist(ane_open_matmul_by_rows(&op, rows, &s, &times, &error) == ANE_ARGUMENT && !s &&
                    !times.compile_ns && !times.load_ns && *error.message,
                "invalid row partition did not reset outputs and return ANE_ARGUMENT");
+    }
+    for (size_t widths : {size_t(0), size_t(3), SIZE_MAX}) {
+        ane_session *s = reinterpret_cast<ane_session *>(uintptr_t(1));
+        ane_setup_times times{1, 1};
+        ane_error error{};
+        insist(ane_open_matmul_by_width(&op, widths, &s, &times, &error) == ANE_ARGUMENT && !s &&
+                   !times.compile_ns && !times.load_ns && *error.message,
+               "invalid width partition did not reset outputs and return ANE_ARGUMENT");
     }
     check_move_assign_closes_immediately();
     return 0;
