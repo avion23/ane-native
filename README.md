@@ -66,7 +66,7 @@ ane-native is released under the [BSD 3-Clause License](LICENSE). Contributions 
 ## Contributors
 
 <a href="https://github.com/paoloanzn/ane-native/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=paoloanzn/ane-native" alt="Contributors" />
+  <img src=".github/contributors.svg" alt="Contributors" />
 </a>
 
 ## Star history
