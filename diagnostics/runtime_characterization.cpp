@@ -627,16 +627,22 @@ void weight_sweep(bool traffic, bool control_only = false) {
 }
 // The ANE energy channel is named "ANE" on the verified configuration and "ANE0" on Apple
 // M2 Max; probe the Energy Model group so the measurement runs on either naming. Returns a
-// retained channel name, or nullptr when this host advertises neither.
+// retained channel name, or nullptr when this host does not report ANE energy.
 CFStringRef find_energy_channel() {
-    if (!IOReportCopyChannelsInGroup)
+    if (!IOReportCopyChannelsInGroup || !IOReportCreateSubscription || !IOReportCreateSamples ||
+        !IOReportCreateSamplesDelta || !IOReportChannelGetGroup || !IOReportChannelGetChannelName ||
+        !IOReportChannelGetUnitLabel || !IOReportChannelGetFormat ||
+        !IOReportSimpleGetIntegerValue)
         return nullptr;
     cf_ref group(IOReportCopyChannelsInGroup(CFSTR("Energy Model"), nullptr, 0, 0, 0));
-    insist(group.value && CFGetTypeID(group.value) == CFDictionaryGetTypeID(),
-           "no Energy Model group");
+    if (!group.value)
+        return nullptr;
+    insist(CFGetTypeID(group.value) == CFDictionaryGetTypeID(), "unexpected Energy Model group");
     auto channels =
         static_cast<CFArrayRef>(CFDictionaryGetValue(group.value, CFSTR("IOReportChannels")));
-    insist(channels && CFGetTypeID(channels) == CFArrayGetTypeID(), "no IOReport channels");
+    if (!channels)
+        return nullptr;
+    insist(CFGetTypeID(channels) == CFArrayGetTypeID(), "unexpected IOReport channels");
     auto eq = [](CFTypeRef v, CFStringRef s) {
         return v && CFGetTypeID(v) == CFStringGetTypeID() && CFEqual(v, s);
     };
@@ -644,18 +650,20 @@ CFStringRef find_energy_channel() {
     for (const char *name : candidates) {
         cf_ref key(CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8));
         insist(key.value, "cannot create candidate channel name");
-        CFIndex matches = 0;
+        CFIndex matches = 0, valid = 0;
         for (CFIndex i = 0; i < CFArrayGetCount(channels); ++i) {
             auto d = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(channels, i));
             if (!d || CFGetTypeID(d) != CFDictionaryGetTypeID())
                 continue;
             if (eq(IOReportChannelGetGroup(d), CFSTR("Energy Model")) &&
-                eq(IOReportChannelGetChannelName(d), key.value) &&
-                IOReportChannelGetFormat(d) == 1 &&
-                eq(IOReportChannelGetUnitLabel(d), CFSTR("mJ")))
+                eq(IOReportChannelGetChannelName(d), key.value)) {
                 ++matches;
+                if (IOReportChannelGetFormat(d) == 1 &&
+                    eq(IOReportChannelGetUnitLabel(d), CFSTR("mJ")))
+                    ++valid;
+            }
         }
-        if (matches == 1)
+        if (matches == 1 && valid == 1)
             return static_cast<CFStringRef>(CFRetain(key.value));
     }
     return nullptr;
