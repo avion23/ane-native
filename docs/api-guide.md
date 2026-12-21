@@ -115,6 +115,19 @@ auto columns = ane::session::matmul_by_width(op, 32, point);
 
 In C, use `ane_open_matmul_with_binary_point(&op, 20, &session, NULL, &error)`. For partitions, use `ane_open_matmul_by_rows_with_binary_point` or `ane_open_matmul_by_width_with_binary_point` with the block size immediately before the bit count.
 
+Try the [C standalone matmul](../examples/graph/binary_point.c) or the [C++ graph with a block per row](../examples/graph/binary_point.cpp) after the [quick-start build](../README.md#run-your-first-inference). Both average the same two rows by multiplying each entry by `1/4` and summing the products.
+
+```sh
+./build/sdk/ane_binary_point_c
+./build/sdk/ane_binary_point_cpp
+```
+
+| Fractional bits | Mean of four copies of `0.0625` | Mean of `[0, 1, 1, 2]` | What happens on M4 |
+|---|---|---|---|
+| 4 | 0 | 1 | Each `1/64` product in the first row rounds to zero before addition. |
+| 6 | 0.0625 | 1 | Both means are exact. |
+| 31 | 0.0625 | `inf` | The second sum reaches 1 and overflows the accumulator. |
+
 ## Select a procedure and resolve slots
 
 Procedure ID 0 is selected at open. Use `ane_find_procedure` or `s.procedure_index("name")` to get its **enumeration index**, then pass that index to `ane_select_procedure` or `s.select_procedure(index)`. For discovery, iterate `ane_procedure_count` and `ane_procedure_info`. Do not use the descriptor’s `id` as an enumeration index.

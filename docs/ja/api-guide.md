@@ -112,6 +112,19 @@ auto columns = ane::session::matmul_by_width(op, 32, point);
 
 C では `ane_open_matmul_with_binary_point(&op, 20, &session, NULL, &error)` を使います。分割する場合は `ane_open_matmul_by_rows_with_binary_point` または `ane_open_matmul_by_width_with_binary_point` を使い、ビット数の直前にブロックサイズを指定します。
 
+[クイックスタートのビルド](../../README.ja.md#最初の推論を実行する)後に、[C の単独の行列積](../../examples/graph/binary_point.c)または[行ごとにブロックを分けた C++ のグラフ](../../examples/graph/binary_point.cpp)を試してください。どちらも同じ2行の各要素に `1/4` を掛け、積を足し合わせて行ごとの平均を求めます。
+
+```sh
+./build/sdk/ane_binary_point_c
+./build/sdk/ane_binary_point_cpp
+```
+
+| 小数部のビット数 | `0.0625` を4つ並べた行の平均 | `[0, 1, 1, 2]` の平均 | M4 での挙動 |
+|---|---|---|---|
+| 4 | 0 | 1 | 1行目の各積 `1/64` が加算前にゼロに丸められます。 |
+| 6 | 0.0625 | 1 | どちらの平均も正確に求まります。 |
+| 31 | 0.0625 | `inf` | 2行目の和が1に達するとアキュムレータがオーバーフローします。 |
+
 ## プロシージャを選択してスロットを解決する
 
 オープン時にはプロシージャ ID 0 が選択されています。`ane_find_procedure` または `s.procedure_index("name")` で**列挙インデックス**を取得し、そのインデックスを `ane_select_procedure` または `s.select_procedure(index)` に渡します。プロシージャを列挙するには、`ane_procedure_count` と `ane_procedure_info` を使います。記述子の `id` を列挙インデックスとして使わないでください。

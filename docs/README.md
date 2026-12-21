@@ -20,6 +20,7 @@ After the [quick-start build](../README.md#run-your-first-inference), run `./bui
 |---|---|---|---|
 | `add` | [C](../examples/graph/add.c) | [C++](../examples/mil/add.cpp) | `[5, 0, 3, 5]` in both versions |
 | `matmul` | [C](../examples/graph/matmul.c) · [C++](../examples/graph/matmul.cpp) | — | `[19 22; 43 50]`; C++ then reuses the left input to compute `A × I` |
+| [`binary_point`](api-guide.md#set-the-accumulator-binary-point) | [C](../examples/graph/binary_point.c) · [C++](../examples/graph/binary_point.cpp) | — | Row means on M4 at 4, 6 and 31 fractional bits are `[0, 1]`, `[0.0625, 1]` and `[0.0625, inf]` |
 | `relu` | [C++: `relu(XW + bias)`](../examples/graph/relu.cpp) | [C: `relu(x)`](../examples/mil/relu.c) | `[0 4; 3 0]` for the weighted graph; `[0, 0, 0, 3]` for ReLU alone |
 | `reduce_sum` | — | [C](../examples/mil/reduce_sum.c) · [C++](../examples/mil/reduce_sum.cpp) | `sum([1, -2, 3, 4]) = 6` |
 | `max_pool` | — | [C](../examples/mil/max_pool.c) · [C++](../examples/mil/max_pool.cpp) | `max_pool(2x2, stride 2) = [9 -2; 8 10]` |
