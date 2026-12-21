@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -620,10 +621,6 @@ ane_status ane_open(const ane_program *p, ane_session **out, ane_setup_times *t,
         *out = s.release();
     });
 }
-ane_status ane_open_matmul(const ane_matmul *d, ane_session **out, ane_setup_times *t,
-                           ane_error *e) {
-    return ane_open_matmul_by_rows(d, d ? d->m : 0, out, t, e);
-}
 namespace {
 enum class graph_op {
     input, constant, matmul, add, mul, relu, tanh, gelu, sigmoid, softmax, transpose, reduce_mean
@@ -653,6 +650,7 @@ struct ane_graph {
     std::vector<graph_node> nodes;
     std::vector<uint8_t> blob;
     uint32_t records = 0;
+    std::optional<int> binary_point;
     // Published only after successful lowering. Neither buffer changes once sealed.
     std::string mil;
     ane_weight weight{};
@@ -919,7 +917,10 @@ std::string graph_mil(const ane_graph &g) {
                                                      : "relu";
         body += "    " + decl + " = " + op + "(" + args + ")[" + attr + "];\n";
     }
-    return "program(1.3) {\n  func main<ios18>(" + inputs + ") {\n" + body + "  } -> (" + outputs +
+    std::string header = "program(1.3)";
+    if (g.binary_point)
+        header += " [ANEBinaryPoint = int32(" + std::to_string(*g.binary_point) + ")]";
+    return header + " {\n  func main<ios18>(" + inputs + ") {\n" + body + "  } -> (" + outputs +
            ");\n}\n";
 }
 } // namespace
@@ -933,6 +934,14 @@ ane_status ane_graph_create(ane_graph **out, ane_error *e) {
 }
 void ane_graph_destroy(ane_graph *g) {
     delete g;
+}
+ane_status ane_graph_set_binary_point(ane_graph *g, int bits, ane_error *e) {
+    return guard(e, [&] {
+        editable(g);
+        require(bits >= ANE_BINARY_POINT_MIN && bits <= ANE_BINARY_POINT_MAX, ANE_ARGUMENT,
+                "accumulator binary point must be in 4..31");
+        g->binary_point = bits;
+    });
 }
 ane_status ane_graph_input(ane_graph *g, const char *name, ane_shape s, ane_value *out,
                            ane_error *e) {
@@ -1137,8 +1146,9 @@ static ane_status open_graph(ane_graph *g, ane_session **out, ane_setup_times *t
 ane_status ane_graph_open(ane_graph *g, ane_session **out, ane_setup_times *t, ane_error *e) {
     return open_graph(g, out, t, e, true);
 }
-ane_status ane_open_matmul_by_rows(const ane_matmul *d, size_t rows, ane_session **out,
-                                   ane_setup_times *t, ane_error *e) {
+static ane_status open_matmul(const ane_matmul *d, const size_t *rows, const size_t *widths,
+                              std::optional<int> binary_point, ane_session **out,
+                              ane_setup_times *t, ane_error *e) {
     if (out)
         *out = nullptr;
     if (t)
@@ -1152,42 +1162,44 @@ ane_status ane_open_matmul_by_rows(const ane_matmul *d, size_t rows, ane_session
             if (status != ANE_OK)
                 throw failure(status, detail.message);
         };
+        if (binary_point)
+            check(ane_graph_set_binary_point(&g, *binary_point, &detail));
         auto lhs = ane_shape{1, d->transpose_lhs ? d->k : d->m, d->transpose_lhs ? d->m : d->k};
         auto rhs = ane_shape{1, d->transpose_rhs ? d->n : d->k, d->transpose_rhs ? d->k : d->n};
         check(ane_graph_input(&g, "lhs", lhs, &a, &detail));
         check(ane_graph_input(&g, "rhs", rhs, &b, &detail));
-        check(ane_graph_matmul_by_rows(&g, a, b, rows, d->transpose_lhs, d->transpose_rhs, &y,
-                                       &detail));
+        check(append_matmul(&g, a, b, d->transpose_lhs, d->transpose_rhs, rows, widths, &y,
+                            &detail));
         check(ane_graph_output(&g, "product", y, &detail));
         // Preserve the original convenience API's framework-reported port names.
         check(open_graph(&g, out, t, &detail, false));
     });
 }
+ane_status ane_open_matmul(const ane_matmul *d, ane_session **out, ane_setup_times *t,
+                           ane_error *e) {
+    return open_matmul(d, nullptr, nullptr, std::nullopt, out, t, e);
+}
+ane_status ane_open_matmul_by_rows(const ane_matmul *d, size_t rows, ane_session **out,
+                                   ane_setup_times *t, ane_error *e) {
+    return open_matmul(d, &rows, nullptr, std::nullopt, out, t, e);
+}
 ane_status ane_open_matmul_by_width(const ane_matmul *d, size_t widths, ane_session **out,
                                     ane_setup_times *t, ane_error *e) {
-    if (out)
-        *out = nullptr;
-    if (t)
-        *t = {};
-    return guard(e, [&] {
-        require(d && out, ANE_ARGUMENT, "missing matmul descriptor or session destination");
-        ane_graph g;
-        ane_value a, b, y;
-        ane_error detail{};
-        auto check = [&](ane_status status) {
-            if (status != ANE_OK)
-                throw failure(status, detail.message);
-        };
-        auto lhs = ane_shape{1, d->transpose_lhs ? d->k : d->m, d->transpose_lhs ? d->m : d->k};
-        auto rhs = ane_shape{1, d->transpose_rhs ? d->n : d->k, d->transpose_rhs ? d->k : d->n};
-        check(ane_graph_input(&g, "lhs", lhs, &a, &detail));
-        check(ane_graph_input(&g, "rhs", rhs, &b, &detail));
-        check(ane_graph_matmul_by_width(&g, a, b, widths, d->transpose_lhs, d->transpose_rhs, &y,
-                                        &detail));
-        check(ane_graph_output(&g, "product", y, &detail));
-        // Preserve the original convenience API's framework-reported port names.
-        check(open_graph(&g, out, t, &detail, false));
-    });
+    return open_matmul(d, nullptr, &widths, std::nullopt, out, t, e);
+}
+ane_status ane_open_matmul_with_binary_point(const ane_matmul *d, int bits, ane_session **out,
+                                             ane_setup_times *t, ane_error *e) {
+    return open_matmul(d, nullptr, nullptr, bits, out, t, e);
+}
+ane_status ane_open_matmul_by_rows_with_binary_point(const ane_matmul *d, size_t rows, int bits,
+                                                     ane_session **out, ane_setup_times *t,
+                                                     ane_error *e) {
+    return open_matmul(d, &rows, nullptr, bits, out, t, e);
+}
+ane_status ane_open_matmul_by_width_with_binary_point(const ane_matmul *d, size_t widths, int bits,
+                                                      ane_session **out, ane_setup_times *t,
+                                                      ane_error *e) {
+    return open_matmul(d, nullptr, &widths, bits, out, t, e);
 }
 size_t ane_procedure_count(const ane_session *s) { return s ? s->procedures.size() : 0; }
 const ane_procedure *ane_procedure_info(const ane_session *s, size_t i) {

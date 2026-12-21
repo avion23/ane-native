@@ -90,6 +90,21 @@ ane_status ane_open_matmul_by_rows(const ane_matmul *, size_t rows_per_block, an
    sub-matmul stays under it. One session and one evaluate call. */
 ane_status ane_open_matmul_by_width(const ane_matmul *, size_t widths_per_block, ane_session **,
                                     ane_setup_times *, ane_error *);
+
+/* Experimental. Request 4..31 fractional bits in the ANE fixed-point accumulator.
+   Higher values retain smaller products but reduce headroom for intermediate sums.
+   Operands and outputs remain FP16. Support for the private MIL attribute ANEBinaryPoint
+   depends on the device and OS. The ordinary calls omit the attribute. */
+enum { ANE_BINARY_POINT_MIN = 4, ANE_BINARY_POINT_MAX = 31 };
+ane_status ane_open_matmul_with_binary_point(const ane_matmul *, int fractional_bits,
+                                            ane_session **, ane_setup_times *, ane_error *);
+ane_status ane_open_matmul_by_rows_with_binary_point(const ane_matmul *, size_t rows_per_block,
+                                                    int fractional_bits, ane_session **,
+                                                    ane_setup_times *, ane_error *);
+ane_status ane_open_matmul_by_width_with_binary_point(const ane_matmul *, size_t widths_per_block,
+                                                     int fractional_bits, ane_session **,
+                                                     ane_setup_times *, ane_error *);
+
 /* Build one FP16 procedure without writing MIL. Shapes and buffers are in dense C,H,W
    order (unit batch). Values are borrowed handles: use only with their live graph.
    Serialize calls on each graph. Failed edits leave it usable and clear the value output. */
@@ -103,6 +118,10 @@ typedef struct {
 } ane_value;
 ane_status ane_graph_create(ane_graph **out, ane_error *);
 void ane_graph_destroy(ane_graph *); /* NULL is allowed. */
+/* Experimental, program-wide. Call before the graph is sealed. The last successful
+   setting wins. Values outside ANE_BINARY_POINT_MIN..ANE_BINARY_POINT_MAX return
+   ANE_ARGUMENT and leave the graph unchanged. Omit to use the compiler default. */
+ane_status ane_graph_set_binary_point(ane_graph *, int fractional_bits, ane_error *);
 ane_status ane_graph_input(ane_graph *, const char *name, ane_shape, ane_value *out, ane_error *);
 /* Constants are copied immediately, rounded to binary16 from float or copied bit-for-bit. */
 ane_status ane_graph_constant(ane_graph *, ane_shape, const float *, size_t elements,

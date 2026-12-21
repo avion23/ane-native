@@ -252,7 +252,16 @@ static int check_weight_limits(void) {
     return failures;
 }
 
-/* Offline graph contract. No call here can reach the framework compiler. */
+/* Offline graph contracts. No call here can reach the framework compiler. */
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        if (!(x)) {                                                                                \
+            fprintf(stderr, "%d: %s (%s)\n", __LINE__, #x, err.message);                           \
+            failed = 1;                                                                            \
+            goto done;                                                                             \
+        }                                                                                          \
+    } while (0)
+
 static int check_graph(void) {
     ane_graph *g = NULL, *other = NULL;
     ane_error err = {0};
@@ -262,14 +271,6 @@ static int check_graph(void) {
     float weights[] = {1.0001f, -2, 0, 3};
     uint16_t bits[] = {0x8000, 0x7e02}; /* Negative zero and a specific NaN payload. */
     int failed = 0;
-#define CHECK(x)                                                                                   \
-    do {                                                                                           \
-        if (!(x)) {                                                                                \
-            fprintf(stderr, "%d: %s (%s)\n", __LINE__, #x, err.message);                           \
-            failed = 1;                                                                            \
-            goto done;                                                                             \
-        }                                                                                          \
-    } while (0)
     CHECK(ane_graph_create(&g, &err) == ANE_OK && ane_graph_create(&other, NULL) == ANE_OK);
     CHECK(ane_graph_build(g, &p, &err) == ANE_ARGUMENT && !p.mil && !p.bytes);
     CHECK(ane_graph_input(g, "features", matrix, &x, &err) == ANE_OK);
@@ -300,6 +301,7 @@ static int check_graph(void) {
     CHECK(ane_graph_output(g, "scores", y, &err) == ANE_OK);
     CHECK(ane_graph_output(g, "twice", y, &err) == ANE_ARGUMENT);
     CHECK(ane_graph_build(g, &p, &err) == ANE_OK && ane_preflight(&p, &err) == ANE_OK);
+    CHECK(strstr(p.mil, "program(1.3) {\n") == p.mil && !strstr(p.mil, "ANEBinaryPoint"));
     CHECK(p.weight_count == 1 && p.weights[0].bytes == 260 &&
           !strcmp(p.weights[0].name, "graph.bin"));
     CHECK(strlen(p.mil) == p.bytes && strstr(p.mil, "offset=uint64(64)") &&
@@ -325,7 +327,46 @@ done:
     ane_graph_destroy(other);
     ane_graph_destroy(NULL);
     return failed;
-#undef CHECK
+}
+
+static int check_binary_point(void) {
+    ane_graph *g = NULL;
+    ane_error err = {0};
+    ane_value x, y;
+    ane_program p, again;
+    const ane_matmul op = {64, 64, 64, 0, 0};
+    int failed = 0;
+    CHECK(ANE_BINARY_POINT_MIN == 4 && ANE_BINARY_POINT_MAX == 31);
+    CHECK(ane_graph_set_binary_point(NULL, 20, &err) == ANE_ARGUMENT);
+    for (int bits = ANE_BINARY_POINT_MIN; bits <= ANE_BINARY_POINT_MAX; ++bits) {
+        CHECK(ane_graph_create(&g, &err) == ANE_OK);
+        CHECK(ane_graph_set_binary_point(g, 16, &err) == ANE_OK);
+        CHECK(ane_graph_input(g, "x", (ane_shape){1, 2, 2}, &x, &err) == ANE_OK);
+        CHECK(ane_graph_matmul(g, x, x, 0, 0, &y, &err) == ANE_OK);
+        CHECK(ane_graph_output(g, "y", y, &err) == ANE_OK);
+        CHECK(ane_graph_set_binary_point(g, bits, &err) == ANE_OK);
+        CHECK(ane_graph_set_binary_point(g, 3, &err) == ANE_ARGUMENT);
+        CHECK(ane_graph_set_binary_point(g, 32, &err) == ANE_ARGUMENT);
+        CHECK(ane_graph_build(g, &p, &err) == ANE_OK);
+        char header[64];
+        snprintf(header, sizeof header, "program(1.3) [ANEBinaryPoint = int32(%d)] {\n", bits);
+        CHECK(strstr(p.mil, header) == p.mil && !strstr(p.mil + strlen(header), "ANEBinaryPoint"));
+        CHECK(ane_graph_set_binary_point(g, 20, &err) == ANE_STATE);
+        CHECK(ane_graph_build(g, &again, &err) == ANE_OK && again.mil == p.mil);
+        ane_graph_destroy(g);
+        g = NULL;
+    }
+
+    /* An explicit zero is invalid. Only the original calls omit the attribute. */
+    ane_session *s = (ane_session *)(uintptr_t)1;
+    ane_setup_times t = {1, 1};
+    CHECK(ane_open_matmul_with_binary_point(&op, 0, &s, &t, &err) == ANE_ARGUMENT &&
+          !s && !t.compile_ns && !t.load_ns && *err.message);
+    CHECK(ane_open_matmul_by_rows_with_binary_point(&op, 32, -1, &s, NULL, NULL) == ANE_ARGUMENT);
+    CHECK(ane_open_matmul_by_width_with_binary_point(&op, 32, 32, &s, NULL, NULL) == ANE_ARGUMENT);
+done:
+    ane_graph_destroy(g);
+    return failed;
 }
 
 /* Offline construction of the additional operators. Compilation support is checked by
@@ -337,14 +378,6 @@ static int check_operator_graph(void) {
     ane_shape inferred;
     ane_program p = {0};
     int failed = 0;
-#define CHECK(x)                                                                                   \
-    do {                                                                                           \
-        if (!(x)) {                                                                                \
-            fprintf(stderr, "%d: %s (%s)\n", __LINE__, #x, err.message);                           \
-            failed = 1;                                                                            \
-            goto done;                                                                             \
-        }                                                                                          \
-    } while (0)
     CHECK(ane_graph_create(&g, &err) == ANE_OK);
     CHECK(ane_graph_input(g, "x", (ane_shape){2, 3, 4}, &x, &err) == ANE_OK);
     CHECK(ane_graph_softmax(g, x, -1, &tmp, &err) == ANE_ARGUMENT && !tmp.owner);
@@ -374,12 +407,12 @@ static int check_operator_graph(void) {
 done:
     ane_graph_destroy(g);
     return failed;
-#undef CHECK
 }
+#undef CHECK
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "graph")) {
-        const int graph_failures = check_graph() + check_operator_graph();
+        const int graph_failures = check_graph() + check_binary_point() + check_operator_graph();
         return graph_failures != 0;
     }
     const int text_failures = check_text();

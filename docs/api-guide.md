@@ -28,6 +28,7 @@ The `2×3` input times the `3×2` weight gives a `2×2` matrix. `add` broadcasts
 | `input`, `constant`, `constant_f16` | Specify `{channels, height, width}`; batch is always 1. Constants copy dense data immediately. `constant` converts floats to FP16; `constant_f16` preserves the supplied binary16 bits. |
 | `matmul(a, b, tx, ty)` | Single-channel matrices. After optional transposition, `M×K` times `K×N` gives `M×N`. Both flags default to `false` in C++. `M × N × K` must not exceed `2^28`. |
 | `matmul_by_rows(a, b, rows, tx, ty)` | Same result, but [partition the output rows](#partition-the-output-rows) before passing the result to the next operation. |
+| `matmul_by_width(a, b, widths, tx, ty)` | Partition the output columns into blocks of at most `widths` columns. Each block must fit the matmul limit. |
 | `add`, `mul` | Elementwise. On each of the three axes the extents must match, or one must be 1. The result takes the larger extent. |
 | `relu`, `tanh`, `gelu`, `sigmoid` | Elementwise activations that preserve the input shape. `gelu` requests MIL's exact erf mode. |
 | `softmax(x, axis)` | Normalize along axis 0 (channels), 1 (height), or 2 (width). Preserves the input shape. |
@@ -35,6 +36,8 @@ The `2×3` input times the `3×2` weight gives a `2×2` matrix. `add` broadcasts
 | `reduce_mean(x, channels, height, width)` | Mean over each axis whose flag is true. At least one flag is required. Reduced axes keep extent 1 because graph tensors always have channel, height, and width axes. |
 
 Use `g.shape(value)` (`ane_graph_shape` in C) to inspect an inferred shape. An incompatible operand, foreign graph handle, or wrong constant length fails **at the call that introduces it**, before compilation. You can reuse a value in several operations and export a computed intermediate alongside the final output. Give each input and output a unique name: 1–63 ASCII letters, digits, or underscores, starting with a letter; `ane_` is reserved for generated symbols.
+
+To adjust accumulation precision for all matmuls in a graph, [set the accumulator binary point](#set-the-accumulator-binary-point) before building.
 
 ### Inspect the generated program
 
@@ -91,6 +94,26 @@ auto session = ane::session::matmul_by_rows(op, 8);
 This produces three matrix products with 8, 8, and 1 output rows. Each uses the same full right operand. The graph joins the outputs in row order; you still write two full matrices, call `evaluate()` once, and read one result. In C, call `ane_open_matmul_by_rows(&op, 8, &session, NULL, &error)`.
 
 `rows_per_block` must be in `1..M` and produce at most 32 blocks; otherwise open returns `ANE_ARGUMENT`. `M` rows per block gives the ordinary unpartitioned graph. The count always refers to rows **after** transposing `lhs`. It describes the submitted graph, not physical ANE tiles: Apple's compiler may optimize the splits. Measure on your workload before adopting a partition.
+
+### Set the accumulator binary point
+
+**Experimental.** The private MIL attribute `ANEBinaryPoint` requests `B` fractional bits in the ANE fixed-point accumulator. Operands and outputs remain FP16. Omit the setting to leave the choice to the compiler. We verified all integers from **4 through 31** on M4 with macOS 26.7.1. Other compilers or devices may reject or ignore the attribute.
+
+Increasing `B` preserves smaller products but reduces the range of intermediate sums. On this M4, each step halves both the accumulation increment (`2^-B`) and the positive overflow threshold (`2^(31-B)`). At `B = 20`, summing 64 products of `2^-10 × 2^-10` gives `2^-14`. At `B = 16`, the same products round to zero. At `B = 31`, even a partial sum of 1 can overflow before later terms cancel it. Check accuracy and finite results on representative inputs.
+
+For a graph, call `g.set_binary_point(20)` or `ane_graph_set_binary_point(g, 20, &error)` before `build()` or `open()`. One setting covers the whole program, including every row and column partition. The last successful setting wins. Out-of-range values return `ANE_ARGUMENT` and leave the previous setting intact. A sealed graph returns `ANE_STATE`.
+
+For standalone matmul, pass the setting after the descriptor and any block size. The optional setup times pointer still comes last in C++.
+
+```cpp
+const ane_matmul op{64, 64, 64, 0, 0};
+const ane::binary_point point{20};
+ane::session plain(op, point);
+auto rows = ane::session::matmul_by_rows(op, 32, point);
+auto columns = ane::session::matmul_by_width(op, 32, point);
+```
+
+In C, use `ane_open_matmul_with_binary_point(&op, 20, &session, NULL, &error)`. For partitions, use `ane_open_matmul_by_rows_with_binary_point` or `ane_open_matmul_by_width_with_binary_point` with the block size immediately before the bit count.
 
 ## Select a procedure and resolve slots
 

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -111,6 +112,50 @@ void check_wide_partition() {
            worst);
 }
 
+void check_binary_point() {
+    constexpr size_t n = 64;
+    const ane_matmul op{n, n, n, 0, 0};
+    std::vector<float> x(n * n), w(n * n, 0x1p-10f), y(n * n);
+    // Alternate products of 2^-13 and 2^-20. At B=4 both vanish, at B>=20 both
+    // accumulate exactly. Even at B=31 the largest sum stays below one.
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = (i / n) % 2 ? 0x1p-10f : 0x1p-3f;
+    auto check = [&](ane::session &s, float even_rows, float odd_rows) {
+        s.write(s.tensor_index(ANE_INPUT, "lhs"), x.data(), x.size());
+        if (s.count(ANE_INPUT) == 2)
+            s.write(s.tensor_index(ANE_INPUT, "rhs"), w.data(), w.size());
+        s.evaluate();
+        s.read(0, y.data(), y.size());
+        for (size_t i = 0; i < y.size(); ++i)
+            insist(y[i] == ((i / n) % 2 ? odd_rows : even_rows), "wrong matmul accumulator result");
+    };
+
+    // Different settings and partitions must produce independently usable sessions.
+    const ane::binary_point point{20};
+    ane::session coarse(op, ane::binary_point{ANE_BINARY_POINT_MIN});
+    ane::session plain(op, point);
+    auto rows = ane::session::matmul_by_rows(op, 32, point);
+    auto widths = ane::session::matmul_by_width(op, 32, point);
+    check(coarse, 0, 0);
+    check(plain, 0x1p-7f, 0x1p-14f);
+    check(rows, 0x1p-7f, 0x1p-14f);
+    check(widths, 0x1p-7f, 0x1p-14f);
+
+    ane::graph g;
+    auto lhs = g.input("lhs", {1, n, n});
+    auto rhs = g.constant({1, n, n}, w);
+    g.output("product", g.matmul_by_width(lhs, rhs, 32));
+    g.set_binary_point(ANE_BINARY_POINT_MAX);
+    auto weighted = g.open();
+    check(weighted, 0x1p-7f, 0x1p-14f);
+
+    // The exact sum 64 * 16 * 2^-10 = 1 fits FP16 but overflows the B=31 accumulator.
+    std::fill(x.begin(), x.end(), 16.f);
+    check(plain, 1, 1);
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    check(weighted, inf, inf);
+}
+
 void check_graph() {
     constexpr size_t m = 5, k = 7, n = 4;
     for (bool split : {false, true})
@@ -211,6 +256,7 @@ int main(int argc, char **argv) try {
     check_transpose_and_width_reuse(17, 13);   // Uneven tail on the width axis.
     check_transpose_and_width_reuse(5, 48);    // Full width: ordinary graph.
     check_wide_partition();
+    check_binary_point();
     // A row request must actually change the graph. The SDK rejects a second open of
     // an identical graph; distinct partitions of the same operator can coexist.
     const ane_matmul identity_check{17, 48, 32, 0, 0};

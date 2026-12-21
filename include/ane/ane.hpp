@@ -18,6 +18,11 @@ template <class Fn, class... Args> void call(Fn fn, Args... args) {
         throw error(status, e);
 }
 } // namespace detail
+// Experimental accumulator precision. The explicit tag distinguishes it from setup times.
+struct binary_point {
+    int fractional_bits;
+    explicit constexpr binary_point(int bits) noexcept : fractional_bits(bits) {}
+};
 class session {
     friend class graph;
     ane_session *p_{};
@@ -30,16 +35,33 @@ class session {
     explicit session(const ane_matmul &p, ane_setup_times *t = nullptr) {
         detail::call(ane_open_matmul, &p, &p_, t);
     }
+    explicit session(const ane_matmul &p, binary_point point, ane_setup_times *t = nullptr) {
+        detail::call(ane_open_matmul_with_binary_point, &p, point.fractional_bits, &p_, t);
+    }
     static session matmul_by_rows(const ane_matmul &op, size_t rows_per_block,
                                   ane_setup_times *times = nullptr) {
         session s;
         detail::call(ane_open_matmul_by_rows, &op, rows_per_block, &s.p_, times);
         return s;
     }
+    static session matmul_by_rows(const ane_matmul &op, size_t rows_per_block, binary_point point,
+                                  ane_setup_times *times = nullptr) {
+        session s;
+        detail::call(ane_open_matmul_by_rows_with_binary_point, &op, rows_per_block,
+                     point.fractional_bits, &s.p_, times);
+        return s;
+    }
     static session matmul_by_width(const ane_matmul &op, size_t widths_per_block,
                                    ane_setup_times *times = nullptr) {
         session s;
         detail::call(ane_open_matmul_by_width, &op, widths_per_block, &s.p_, times);
+        return s;
+    }
+    static session matmul_by_width(const ane_matmul &op, size_t widths_per_block,
+                                   binary_point point, ane_setup_times *times = nullptr) {
+        session s;
+        detail::call(ane_open_matmul_by_width_with_binary_point, &op, widths_per_block,
+                     point.fractional_bits, &s.p_, times);
         return s;
     }
     session(const session &) = delete;
@@ -116,6 +138,10 @@ class graph {
         return *this;
     }
     ~graph() { ane_graph_destroy(p_); }
+    // Experimental. Applies to the entire program, including every matmul partition.
+    void set_binary_point(int fractional_bits) {
+        detail::call(ane_graph_set_binary_point, p_, fractional_bits);
+    }
     ane_value input(const char *name, ane_shape shape) {
         return value(ane_graph_input, name, shape);
     }
