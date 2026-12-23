@@ -35,6 +35,8 @@ if(ANE_BUILD_EXAMPLES)
   endfunction()
   ane_add_example(graph matmul c)
   ane_add_example(graph matmul cpp)
+  ane_add_example(graph binary_point c)
+  ane_add_example(graph binary_point cpp)
   ane_add_example(graph add c)
   ane_add_example(graph relu cpp)
 

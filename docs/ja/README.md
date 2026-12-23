@@ -20,6 +20,7 @@
 |---|---|---|---|
 | `add` | [C](../../examples/graph/add.c) | [C++](../../examples/mil/add.cpp) | どちらも `[5, 0, 3, 5]` |
 | `matmul` | [C](../../examples/graph/matmul.c) · [C++](../../examples/graph/matmul.cpp) | — | `[19 22; 43 50]`。その後 C++ では左側入力を再利用して `A × I` を計算 |
+| [`binary_point`](api-guide.md#アキュムレータの小数点位置を設定する) | [C](../../examples/graph/binary_point.c) · [C++](../../examples/graph/binary_point.cpp) | — | M4 で小数部を4、6、31ビットにすると、各行の平均は順に `[0, 1]`、`[0.0625, 1]`、`[0.0625, inf]` |
 | `relu` | [C++: `relu(XW + bias)`](../../examples/graph/relu.cpp) | [C: `relu(x)`](../../examples/mil/relu.c) | 重み付きグラフでは `[0 4; 3 0]`、ReLU 単体では `[0, 0, 0, 3]` |
 | `reduce_sum` | — | [C](../../examples/mil/reduce_sum.c) · [C++](../../examples/mil/reduce_sum.cpp) | `sum([1, -2, 3, 4]) = 6` |
 | `max_pool` | — | [C](../../examples/mil/max_pool.c) · [C++](../../examples/mil/max_pool.cpp) | `max_pool(2x2, stride 2) = [9 -2; 8 10]` |
